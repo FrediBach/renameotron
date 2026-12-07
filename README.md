@@ -33,7 +33,16 @@ npm run desktop:build  # Build renameotron.app and a DMG in src-tauri/target/rel
 cd src-tauri && cargo test
 ```
 
-All host access goes through the `Platform` interface in `src/lib/platform/`. The web build uses the browser's File System Access API (`browser.ts`); the desktop build will use native Rust commands in `src-tauri/`. The desktop app requires macOS 13.3 or later, because Tailwind CSS 4 needs Safari 16.4's WebKit.
+All host access goes through the `Platform` interface in `src/lib/platform/`. The web build uses the browser's File System Access API (`browser.ts`); the desktop build (`desktop.ts`) calls native Rust commands in `src-tauri/src/commands.rs`. The app picks one at startup. The desktop app requires macOS 13.3 or later, because Tailwind CSS 4 needs Safari 16.4's WebKit.
+
+The desktop app applies the same safety rules as the web build, with stronger guarantees:
+
+- The web view never sees absolute paths. It refers to a picked folder by ID and to files by relative path; Rust validates every path again.
+- Every operation works relative to open folder handles and never follows symlinks, so nothing outside the selected folder can be touched. Symlinked files and folders are skipped when scanning.
+- Renames and copies refuse to overwrite in the same atomic system call, so a file created after the preview is never replaced.
+- Sources are identified by device and inode, so a replaced file is detected even when its size and date match.
+- Copy & delete uses an instant APFS clone where possible, keeps modification dates, and syncs the copy to disk before removing the original.
+- Only renameotron's own commands are exposed to the web view (`src-tauri/capabilities/default.json`).
 
 `node scripts/compare-image-metadata.mjs <images…>` checks that the desktop build reads the same photo metadata as the web build.
 

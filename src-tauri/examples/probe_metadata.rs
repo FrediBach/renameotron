@@ -4,6 +4,9 @@
 fn main() {
     for path in std::env::args().skip(1) {
         let metadata = renameotron_lib::image_metadata::read(std::path::Path::new(&path));
-        println!("{}", serde_json::json!({ "path": path, "metadata": metadata }));
+        println!(
+            "{}",
+            serde_json::json!({ "path": path, "metadata": metadata })
+        );
     }
 }

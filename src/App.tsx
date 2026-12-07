@@ -23,6 +23,7 @@ import { platform, type FolderRoot } from '@/lib/platform'
 import type { Receipt, SavedRun } from '@/lib/activity'
 import { ActivityDialog } from '@/components/ActivityDialog'
 import { RenameConfirmationDialog } from '@/components/RenameConfirmationDialog'
+const desktop = platform.kind === 'desktop'
 const DEFAULT_PATTERN = '^IMG_(\\d+)\\.(jpg|png)$'
 const DEFAULT_REPLACEMENT = 'studio-{index|pad(3)}.{ext|lower}'
 
@@ -113,13 +114,17 @@ export default function App() {
     setInspectedFileId(null)
   }
 
+  function showScanProgress(completed: number, total: number) {
+    setProgress(`Reading files… ${completed.toLocaleString()} of ${total.toLocaleString()}`)
+  }
+
   async function openFolder() {
     setBusy(true); setProgress('Opening folder…')
     try {
       const root = await platform.pickDirectory()
       if (!root) return
       setProgress('Reading files…')
-      const next = await platform.scanDirectory(root, recursive)
+      const next = await platform.scanDirectory(root, recursive, showScanProgress)
       setDirectory(root); loadFiles(next); setDemoUndo(null); setNotice(null)
     } catch (error) {
       setNotice({ message: error instanceof Error ? error.message : 'Could not open that folder.', error: true })
@@ -129,7 +134,7 @@ export default function App() {
   async function rescan(nextRecursive = recursive) {
     if (!directory) { setRecursive(nextRecursive); return }
     setBusy(true); setProgress('Reading files…')
-    try { loadFiles(await platform.scanDirectory(directory, nextRecursive), true); setRecursive(nextRecursive) }
+    try { loadFiles(await platform.scanDirectory(directory, nextRecursive, showScanProgress), true); setRecursive(nextRecursive) }
     catch (error) { setNotice({ message: error instanceof Error ? error.message : 'Could not read the folder.', error: true }) }
     finally { setBusy(false); setProgress('') }
   }
@@ -175,7 +180,7 @@ export default function App() {
       const succeeded = results.filter(result => result.success).length
       const failure = results.find(result => !result.success)
       setNotice({ message: failure ? `${succeeded} renamed. ${failure.error ?? 'The batch stopped. Check activity for details.'}` : `${succeeded} ${demo ? 'demo ' : ''}files renamed. A little more order.`, error: !!failure })
-      if (!demo) loadFiles(await platform.scanDirectory(directory, recursive), true)
+      if (!demo) loadFiles(await platform.scanDirectory(directory, recursive, showScanProgress), true)
     } catch (error) { setNotice({ message: error instanceof Error ? error.message : 'The rename could not finish.', error: true }) }
     finally { setBusy(false); setProgress('') }
   }
@@ -183,8 +188,8 @@ export default function App() {
   function saveTemplate() {
     if (!templateName.trim()) return
     const next: RenameTemplate[] = [{ id: crypto.randomUUID(), name: templateName.trim(), description: 'Your saved naming rule.', pattern, replacement, flags, category: 'Saved' }, ...savedTemplates]
-    try { localStorage.setItem('renameotron.templates', JSON.stringify(next)); setSavedTemplates(next); setModal(null); setTemplateName(''); setNotice({ message: 'Template saved in this browser.' }) }
-    catch { setNotice({ message: 'This browser could not save the template.', error: true }) }
+    try { localStorage.setItem('renameotron.templates', JSON.stringify(next)); setSavedTemplates(next); setModal(null); setTemplateName(''); setNotice({ message: desktop ? 'Template saved.' : 'Template saved in this browser.' }) }
+    catch { setNotice({ message: desktop ? 'The template could not be saved.' : 'This browser could not save the template.', error: true }) }
   }
 
   async function downloadReceipt() {
@@ -335,13 +340,13 @@ export default function App() {
       </DialogContent>
     </Dialog>
 
-    <Dialog open={modal === 'guide'} onOpenChange={open => !open && setModal(null)}><DialogContent className="guide-dialog"><p className="eyebrow">A QUICK FIELD GUIDE</p><DialogTitle>A little logic. A lot of order.</DialogTitle><DialogDescription>Open a folder, write a rule, and check the preview. Only the Rename button changes your files.</DialogDescription><div className="guide-steps"><p><b>01</b><span><strong>Find what matters.</strong> Your regular expression matches the filename, including its extension. Use parentheses to capture a part you want to keep.</span></p><p><b>02</b><span><strong>Make it your own.</strong> Use <code>$1</code> for the first capture, or add metadata with <code>{'{…}'}</code>. Type <code>{'{'}</code> for suggestions.</span></p><p><b>03</b><span><strong>Review, then rename.</strong> Uncheck files to exclude them. Conflicts and missing metadata are flagged before anything changes.</span></p></div><div className="guide-example"><code>^IMG_(\d+)\.jpg$</code><ArrowDown size={15} /><code>photo-$1.{'{ext}'}</code><p>IMG_1042.jpg <ArrowRight size={12} /> photo-1042.jpg</p></div><h3>The useful little details</h3><div className="guide-tokens">{TOKEN_DEFINITIONS.map(token => <div key={token.key}><code>{token.example}</code><span>{token.description}</span></div>)}</div><h3>Make metadata your own</h3><p className="guide-note">Chain modifiers with <code>|</code> in the order they should run: <code>{'{name|trim|lower|whitespace("-")}'}</code>. Text arguments use quotes. The Modifiers builder lets you preview and reorder each step.</p><div className="guide-tokens">{MODIFIER_DEFINITIONS.map(modifier => <div key={modifier.key}><code>{modifier.example}</code><span>{modifier.description}</span></div>)}</div><h3>Let metadata choose the path</h3><p className="guide-note">Use the Condition builder to write a rule with <code>{'{if condition}'}</code>, <code>{'{else}'}</code>, and <code>{'{end}'}</code>. Add <code>{'{elseif condition}'}</code> for more choices. Conditions use the same source metadata syntax as file search; separate checks with spaces for AND, or use OR and parentheses. Missing metadata makes a direct comparison false. Only the chosen branch’s metadata values are expanded.</p><div className="guide-tokens"><div><code>{'{if orientation:landscape}photos/landscape/originals/{else}photos/other/{end}$&'}</code><span>Put landscape images in a subfolder and everything else in another folder. Use <code>^.+$</code> in Find to keep the whole filename with <code>$&amp;</code>.</span></div><div><code>{'{if has:taken}photos/{taken|date("YYYY/MM")}/{else}photos/undated/{end}$&'}</code><span>Use the capture date when available, and an undated folder otherwise.</span></div></div><p className="guide-note">Plain filenames stay in their current folder. Paths with <code>/</code> start at your selected folder. Photo metadata comes from embedded EXIF; modification dates come from the filesystem. Desktop Chrome or Edge is needed for local folder access. Native rename support varies; copy & delete is available as an explicit alternative.</p></DialogContent></Dialog>
+    <Dialog open={modal === 'guide'} onOpenChange={open => !open && setModal(null)}><DialogContent className="guide-dialog"><p className="eyebrow">A QUICK FIELD GUIDE</p><DialogTitle>A little logic. A lot of order.</DialogTitle><DialogDescription>Open a folder, write a rule, and check the preview. Only the Rename button changes your files.</DialogDescription><div className="guide-steps"><p><b>01</b><span><strong>Find what matters.</strong> Your regular expression matches the filename, including its extension. Use parentheses to capture a part you want to keep.</span></p><p><b>02</b><span><strong>Make it your own.</strong> Use <code>$1</code> for the first capture, or add metadata with <code>{'{…}'}</code>. Type <code>{'{'}</code> for suggestions.</span></p><p><b>03</b><span><strong>Review, then rename.</strong> Uncheck files to exclude them. Conflicts and missing metadata are flagged before anything changes.</span></p></div><div className="guide-example"><code>^IMG_(\d+)\.jpg$</code><ArrowDown size={15} /><code>photo-$1.{'{ext}'}</code><p>IMG_1042.jpg <ArrowRight size={12} /> photo-1042.jpg</p></div><h3>The useful little details</h3><div className="guide-tokens">{TOKEN_DEFINITIONS.map(token => <div key={token.key}><code>{token.example}</code><span>{token.description}</span></div>)}</div><h3>Make metadata your own</h3><p className="guide-note">Chain modifiers with <code>|</code> in the order they should run: <code>{'{name|trim|lower|whitespace("-")}'}</code>. Text arguments use quotes. The Modifiers builder lets you preview and reorder each step.</p><div className="guide-tokens">{MODIFIER_DEFINITIONS.map(modifier => <div key={modifier.key}><code>{modifier.example}</code><span>{modifier.description}</span></div>)}</div><h3>Let metadata choose the path</h3><p className="guide-note">Use the Condition builder to write a rule with <code>{'{if condition}'}</code>, <code>{'{else}'}</code>, and <code>{'{end}'}</code>. Add <code>{'{elseif condition}'}</code> for more choices. Conditions use the same source metadata syntax as file search; separate checks with spaces for AND, or use OR and parentheses. Missing metadata makes a direct comparison false. Only the chosen branch’s metadata values are expanded.</p><div className="guide-tokens"><div><code>{'{if orientation:landscape}photos/landscape/originals/{else}photos/other/{end}$&'}</code><span>Put landscape images in a subfolder and everything else in another folder. Use <code>^.+$</code> in Find to keep the whole filename with <code>$&amp;</code>.</span></div><div><code>{'{if has:taken}photos/{taken|date("YYYY/MM")}/{else}photos/undated/{end}$&'}</code><span>Use the capture date when available, and an undated folder otherwise.</span></div></div><p className="guide-note">Plain filenames stay in their current folder. Paths with <code>/</code> start at your selected folder. Photo metadata comes from embedded EXIF; modification dates come from the filesystem.{desktop ? '' : ' Desktop Chrome or Edge is needed for local folder access. Native rename support varies; copy & delete is available as an explicit alternative.'}</p></DialogContent></Dialog>
 
     <RenameConfirmationDialog open={modal === 'confirm'} onOpenChange={open => !open && setModal(null)}
       plan={plan} demo={demo} directoryName={directory?.name} method={method} onMethodChange={setMethod}
       canRename={canRename} onConfirm={() => void executeRename()} />
 
-    <Dialog open={modal === 'save'} onOpenChange={open => !open && setModal(null)}><DialogContent><p className="eyebrow">KEEP A GOOD IDEA</p><DialogTitle>Save your naming rule.</DialogTitle><DialogDescription>Available in this browser, whenever you need it.</DialogDescription><form onSubmit={event => { event.preventDefault(); saveTemplate() }}><label className="save-label" htmlFor="template-name">Template name</label><input id="template-name" className="text-input" value={templateName} onChange={event => setTemplateName(event.target.value)} placeholder="e.g. Monthly studio archive" maxLength={80} /><div className="saved-pattern"><code>{pattern}</code><ArrowDown size={13} /><code>{replacement}</code></div><div className="dialog-actions"><Button type="button" variant="outline" onClick={() => setModal(null)}>Cancel</Button><Button type="submit" disabled={!templateName.trim()}>Save template<Plus size={15} /></Button></div></form></DialogContent></Dialog>
+    <Dialog open={modal === 'save'} onOpenChange={open => !open && setModal(null)}><DialogContent><p className="eyebrow">KEEP A GOOD IDEA</p><DialogTitle>Save your naming rule.</DialogTitle><DialogDescription>{desktop ? 'Available in this app, whenever you need it.' : 'Available in this browser, whenever you need it.'}</DialogDescription><form onSubmit={event => { event.preventDefault(); saveTemplate() }}><label className="save-label" htmlFor="template-name">Template name</label><input id="template-name" className="text-input" value={templateName} onChange={event => setTemplateName(event.target.value)} placeholder="e.g. Monthly studio archive" maxLength={80} /><div className="saved-pattern"><code>{pattern}</code><ArrowDown size={13} /><code>{replacement}</code></div><div className="dialog-actions"><Button type="button" variant="outline" onClick={() => setModal(null)}>Cancel</Button><Button type="submit" disabled={!templateName.trim()}>Save template<Plus size={15} /></Button></div></form></DialogContent></Dialog>
 
     <ActivityDialog open={modal === 'history'} onOpenChange={open => !open && setModal(null)} history={history} onExport={() => void downloadReceipt()} />
   </div>

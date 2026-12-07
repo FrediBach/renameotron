@@ -24,7 +24,7 @@ export interface Platform {
   /** Resolves to null when the user cancels. Call directly from a click handler. */
   pickDirectory(): Promise<FolderRoot | null>
   /** A complete snapshot, never a silently truncated listing. No files are modified. */
-  scanDirectory(root: FolderRoot, recursive: boolean): Promise<FileEntry[]>
+  scanDirectory(root: FolderRoot, recursive: boolean, onProgress?: (completed: number, total: number) => void): Promise<FileEntry[]>
   /** Preflights the whole plan, then stops at the first failure. */
   applyRenamePlan(
     root: FolderRoot,

@@ -1,3 +1,14 @@
 fn main() {
-  tauri_build::build()
+    // Only the commands listed here exist for the web view, and each one must
+    // also be granted in capabilities/default.json.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "pick_folder",
+            "scan_directory",
+            "apply_rename_plan",
+            "save_text_file",
+            "copy_text",
+        ]),
+    ))
+    .expect("failed to run tauri-build");
 }

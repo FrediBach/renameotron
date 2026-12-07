@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-  renameotron_lib::run();
+    renameotron_lib::run();
 }

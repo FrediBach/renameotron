@@ -1,6 +1,7 @@
 import exifr from 'exifr'
 import type { FileEntry, RenameRow } from '../rename'
 import type { FolderRoot, Platform, RenameMethod, RenameResult } from './types'
+import { sortByPath } from './sort'
 
 const MAX_FILES = 10_000
 const MAX_ENTRIES = 20_000
@@ -99,7 +100,7 @@ export async function scanDirectory(root: FileSystemDirectoryHandle, recursive: 
     await flush()
   }
   await visit(root, '', 0)
-  return files.sort((a, b) => a.path.localeCompare(b.path, 'en', { numeric: true }))
+  return sortByPath(files)
 }
 
 function splitPath(path: string, destination = false): string[] {

@@ -494,13 +494,13 @@ describe('renameotron workspace', () => {
     expect(fileRow('IMG_1042.jpg').getByText('Excluded')).toBeTruthy()
 
     await user.click(screen.getByRole('button', { name: 'Refresh folder' }))
-    expect(scan).toHaveBeenNthCalledWith(2, root, false)
+    expect(scan).toHaveBeenNthCalledWith(2, root, false, expect.any(Function))
     expect(screen.getByRole('checkbox', { name: 'Select IMG_1042.jpg' }).getAttribute('aria-checked')).toBe('false')
     expect(fileRow('IMG_1042.jpg').getByText('Excluded')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Rename 7 files' })).toHaveProperty('disabled', false)
 
     await user.click(screen.getByRole('switch', { name: 'Include subfolders' }))
-    expect(scan).toHaveBeenNthCalledWith(3, root, true)
+    expect(scan).toHaveBeenNthCalledWith(3, root, true, expect.any(Function))
     expect(screen.getByRole('checkbox', { name: 'Select IMG_1042.jpg' }).getAttribute('aria-checked')).toBe('false')
     expect(fileRow('IMG_1042.jpg').getByText('Excluded')).toBeTruthy()
     expect(screen.getByRole('checkbox', { name: 'Select IMG_1050.jpg' }).getAttribute('aria-checked')).toBe('true')
