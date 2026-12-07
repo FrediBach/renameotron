@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { MetadataPatternBuilder } from './components/MetadataPatternBuilder'
 import { createDemoFiles } from './lib/demo'
-import * as filesystem from './lib/filesystem'
+import { platform, type FolderRoot } from './lib/platform'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
@@ -255,10 +255,22 @@ describe('renameotron workspace', () => {
     expect(dialog.getByText('Fujifilm X100VI')).toBeTruthy()
   })
 
+  it('stays in the demo without an error when choosing a folder is cancelled', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(platform, 'pickDirectory').mockResolvedValue(null)
+    const scan = vi.spyOn(platform, 'scanDirectory')
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Open folder' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open folder' })).toHaveProperty('disabled', false))
+    expect(scan).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Studio selects' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('inspects local files with relative paths, empty extensions, and missing MIME types', async () => {
     const user = userEvent.setup()
-    vi.spyOn(filesystem, 'pickDirectory').mockResolvedValue({ name: 'Local folder' } as FileSystemDirectoryHandle)
-    vi.spyOn(filesystem, 'scanDirectory').mockResolvedValue([{
+    vi.spyOn(platform, 'pickDirectory').mockResolvedValue({ name: 'Local folder' } satisfies FolderRoot)
+    vi.spyOn(platform, 'scanDirectory').mockResolvedValue([{
       id: 'local-readme', name: 'README', path: 'docs/README', size: 0, type: '', lastModified: Date.UTC(2026, 9, 12, 14, 5, 9), metadata: {},
     }])
     render(<App />)
@@ -466,11 +478,11 @@ describe('renameotron workspace', () => {
 
   it('preserves exclusions during refresh and recursive rescan while selecting newly discovered files', async () => {
     const user = userEvent.setup()
-    const root = { name: 'Test folder' } as FileSystemDirectoryHandle
+    const root = { name: 'Test folder' } satisfies FolderRoot
     const files = createDemoFiles()
     const nestedFile = { ...files[0], id: 'nested/IMG_1050.jpg', path: 'nested/IMG_1050.jpg', name: 'IMG_1050.jpg' }
-    vi.spyOn(filesystem, 'pickDirectory').mockResolvedValue(root)
-    const scan = vi.spyOn(filesystem, 'scanDirectory')
+    vi.spyOn(platform, 'pickDirectory').mockResolvedValue(root)
+    const scan = vi.spyOn(platform, 'scanDirectory')
       .mockResolvedValueOnce(files)
       .mockResolvedValueOnce(files.map(file => ({ ...file })))
       .mockResolvedValueOnce([...files, nestedFile])

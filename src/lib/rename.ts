@@ -15,8 +15,8 @@ export interface FileEntry {
   type: string
   lastModified: number
   metadata: Record<string, string | number | undefined>
-  handle?: FileSystemFileHandle
-  parent?: FileSystemDirectoryHandle
+  /** Platform-private identity used to detect a replaced source before renaming. */
+  source?: unknown
 }
 
 export interface RenameRow {

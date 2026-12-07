@@ -23,6 +23,20 @@ React Doctor is installed as a development dependency. The `doctor` script disab
 
 The production `dist/` folder can be served by any static host over HTTPS.
 
+## Desktop app (macOS, in progress)
+
+The same React app also builds as a native macOS app with [Tauri 2](https://v2.tauri.app/). It needs Rust (stable, via rustup) and the Xcode command line tools.
+
+```sh
+npm run desktop:dev    # Run the app with hot reload
+npm run desktop:build  # Build renameotron.app and a DMG in src-tauri/target/release/bundle/
+cd src-tauri && cargo test
+```
+
+All host access goes through the `Platform` interface in `src/lib/platform/`. The web build uses the browser's File System Access API (`browser.ts`); the desktop build will use native Rust commands in `src-tauri/`. The desktop app requires macOS 13.3 or later, because Tailwind CSS 4 needs Safari 16.4's WebKit.
+
+`node scripts/compare-image-metadata.mjs <images…>` checks that the desktop build reads the same photo metadata as the web build.
+
 ## Deployment
 
 Import this repository into Vercel and connect **renameotron.com** as the production domain. `vercel.json` configures the Vite framework, `npm ci`, `npm run build`, and the `dist/` output directory, plus basic security headers and immutable caching for Vite's hashed assets. The app has only the root route, so no catch-all rewrite is needed; missing assets and unknown URLs retain their 404 responses. Use Node.js 22.12 or newer in the project settings. Configuration reference: [Vercel project configuration](https://vercel.com/docs/project-configuration/vercel-json).

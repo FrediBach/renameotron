@@ -1,5 +1,6 @@
 import exifr from 'exifr'
-import type { FileEntry, RenameRow } from './rename'
+import type { FileEntry, RenameRow } from '../rename'
+import type { FolderRoot, Platform, RenameMethod, RenameResult } from './types'
 
 const MAX_FILES = 10_000
 const MAX_ENTRIES = 20_000
@@ -16,13 +17,6 @@ function rootId(root: FileSystemDirectoryHandle): string {
 
 type MovableHandle = FileSystemFileHandle & {
   move?: (directory: FileSystemDirectoryHandle, name: string) => Promise<void>
-}
-
-export interface RenameResult {
-  source: string
-  destination: string
-  success: boolean
-  error?: string
 }
 
 const pathKey = (path: string) => path.normalize('NFC').toLowerCase()
@@ -83,8 +77,7 @@ export async function scanDirectory(root: FileSystemDirectoryHandle, recursive: 
           type: file.type,
           lastModified: file.lastModified,
           metadata: await imageMetadata(file),
-          handle,
-          parent: directory,
+          source: handle,
         }
       })))
       pending.length = 0
@@ -168,11 +161,11 @@ async function destinationParent(
 
 async function currentSource(root: FileSystemDirectoryHandle, entry: FileEntry) {
   const parts = splitPath(entry.path)
-  if (!entry.handle || entry.name !== parts[parts.length - 1]) throw new Error('The source file does not have a valid local handle. Refresh the folder.')
+  if (!entry.source || entry.name !== parts[parts.length - 1]) throw new Error('The source file does not have a valid local handle. Refresh the folder.')
   let parent = root
   for (const part of parts.slice(0, -1)) parent = await parent.getDirectoryHandle(part)
   const handle = await parent.getFileHandle(parts[parts.length - 1])
-  if (!await handle.isSameEntry(entry.handle)) throw new Error(`Source was replaced since preview: ${entry.path}. Refresh the folder.`)
+  if (!await handle.isSameEntry(entry.source as FileSystemFileHandle)) throw new Error(`Source was replaced since preview: ${entry.path}. Refresh the folder.`)
   const file = await handle.getFile()
   if (file.size !== entry.size || file.lastModified !== entry.lastModified) {
     throw new Error(`Source changed since preview: ${entry.path}. Refresh the folder.`)
@@ -189,7 +182,7 @@ async function currentSource(root: FileSystemDirectoryHandle, entry: FileEntry) 
 export async function applyRenamePlan(
   root: FileSystemDirectoryHandle,
   rows: RenameRow[],
-  method: 'native' | 'copy',
+  method: RenameMethod,
   onProgress?: (completed: number, total: number) => void,
 ): Promise<{ results: RenameResult[] }> {
   const ready = rows.filter(row => row.status === 'ready')
@@ -276,4 +269,32 @@ export async function applyRenamePlan(
     }
   }
   return { results }
+}
+
+function isAbort(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
+const asHandle = (root: FolderRoot) => root as FileSystemDirectoryHandle
+
+export const browserPlatform: Platform = {
+  kind: 'web',
+  async pickDirectory() {
+    try { return await pickDirectory() } catch (error) {
+      if (isAbort(error)) return null
+      throw error
+    }
+  },
+  scanDirectory: (root, recursive) => scanDirectory(asHandle(root), recursive),
+  applyRenamePlan: (root, rows, method, onProgress) => applyRenamePlan(asHandle(root), rows, method, onProgress),
+  async saveTextFile(name, contents, type) {
+    const url = URL.createObjectURL(new Blob([contents], { type }))
+    const link = document.createElement('a'); link.href = url; link.download = name; link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return true
+  },
+  async copyText(text) {
+    await navigator.clipboard.writeText(text)
+  },
+  shareBaseUrl: () => window.location.href,
 }

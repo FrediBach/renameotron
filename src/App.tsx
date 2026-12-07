@@ -18,7 +18,7 @@ import { buildRenamePlan, formatBytes, TOKEN_DEFINITIONS, type FileEntry } from 
 import { TEMPLATES, type RenameTemplate } from '@/lib/templates'
 import { readSharedSetup } from '@/lib/share'
 import { createDemoFiles } from '@/lib/demo'
-import { applyRenamePlan, pickDirectory, scanDirectory } from '@/lib/filesystem'
+import { platform, type FolderRoot } from '@/lib/platform'
 
 import type { Receipt, SavedRun } from '@/lib/activity'
 import { ActivityDialog } from '@/components/ActivityDialog'
@@ -42,7 +42,7 @@ export default function App() {
     }
   })
   const [files, setFiles] = useState<FileEntry[]>(createDemoFiles)
-  const [directory, setDirectory] = useState<FileSystemDirectoryHandle | null>(null)
+  const [directory, setDirectory] = useState<FolderRoot | null>(null)
   const [selectedIds, setSelectedIds] = useState(() => new Set(createDemoFiles().map(file => file.id)))
   const [pattern, setPattern] = useState(initialSetup.pattern)
   const [replacement, setReplacement] = useState(initialSetup.replacement)
@@ -116,19 +116,20 @@ export default function App() {
   async function openFolder() {
     setBusy(true); setProgress('Opening folder…')
     try {
-      const root = await pickDirectory()
+      const root = await platform.pickDirectory()
+      if (!root) return
       setProgress('Reading files…')
-      const next = await scanDirectory(root, recursive)
+      const next = await platform.scanDirectory(root, recursive)
       setDirectory(root); loadFiles(next); setDemoUndo(null); setNotice(null)
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) setNotice({ message: error instanceof Error ? error.message : 'Could not open that folder.', error: true })
+      setNotice({ message: error instanceof Error ? error.message : 'Could not open that folder.', error: true })
     } finally { setBusy(false); setProgress('') }
   }
 
   async function rescan(nextRecursive = recursive) {
     if (!directory) { setRecursive(nextRecursive); return }
     setBusy(true); setProgress('Reading files…')
-    try { loadFiles(await scanDirectory(directory, nextRecursive), true); setRecursive(nextRecursive) }
+    try { loadFiles(await platform.scanDirectory(directory, nextRecursive), true); setRecursive(nextRecursive) }
     catch (error) { setNotice({ message: error instanceof Error ? error.message : 'Could not read the folder.', error: true }) }
     finally { setBusy(false); setProgress('') }
   }
@@ -167,14 +168,14 @@ export default function App() {
         const names = new Map(ready.map(row => [row.file.id, row.targetPath]))
         setFiles(current => current.map(file => { const target = names.get(file.id); return target ? { ...file, path: target, name: target.split('/').at(-1)! } : file }))
       } else {
-        const result = await applyRenamePlan(directory, ready, method, (completed, total) => setProgress(`Renaming ${completed} of ${total}…`))
+        const result = await platform.applyRenamePlan(directory, ready, method, (completed, total) => setProgress(`Renaming ${completed} of ${total}…`))
         results = result.results
       }
       setHistory(current => [{ id: crypto.randomUUID(), at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), demo, results }, ...current])
       const succeeded = results.filter(result => result.success).length
       const failure = results.find(result => !result.success)
       setNotice({ message: failure ? `${succeeded} renamed. ${failure.error ?? 'The batch stopped. Check activity for details.'}` : `${succeeded} ${demo ? 'demo ' : ''}files renamed. A little more order.`, error: !!failure })
-      if (!demo) loadFiles(await scanDirectory(directory, recursive), true)
+      if (!demo) loadFiles(await platform.scanDirectory(directory, recursive), true)
     } catch (error) { setNotice({ message: error instanceof Error ? error.message : 'The rename could not finish.', error: true }) }
     finally { setBusy(false); setProgress('') }
   }
@@ -186,11 +187,9 @@ export default function App() {
     catch { setNotice({ message: 'This browser could not save the template.', error: true }) }
   }
 
-  function downloadReceipt() {
-    const blob = new Blob([JSON.stringify(history, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a'); link.href = url; link.download = 'renameotron-activity.json'; link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  async function downloadReceipt() {
+    try { await platform.saveTextFile('renameotron-activity.json', JSON.stringify(history, null, 2), 'application/json') }
+    catch (error) { setNotice({ message: error instanceof Error ? error.message : 'Could not save the activity receipt.', error: true }) }
   }
 
   return <div className="app-shell">
@@ -344,7 +343,7 @@ export default function App() {
 
     <Dialog open={modal === 'save'} onOpenChange={open => !open && setModal(null)}><DialogContent><p className="eyebrow">KEEP A GOOD IDEA</p><DialogTitle>Save your naming rule.</DialogTitle><DialogDescription>Available in this browser, whenever you need it.</DialogDescription><form onSubmit={event => { event.preventDefault(); saveTemplate() }}><label className="save-label" htmlFor="template-name">Template name</label><input id="template-name" className="text-input" value={templateName} onChange={event => setTemplateName(event.target.value)} placeholder="e.g. Monthly studio archive" maxLength={80} /><div className="saved-pattern"><code>{pattern}</code><ArrowDown size={13} /><code>{replacement}</code></div><div className="dialog-actions"><Button type="button" variant="outline" onClick={() => setModal(null)}>Cancel</Button><Button type="submit" disabled={!templateName.trim()}>Save template<Plus size={15} /></Button></div></form></DialogContent></Dialog>
 
-    <ActivityDialog open={modal === 'history'} onOpenChange={open => !open && setModal(null)} history={history} onExport={downloadReceipt} />
+    <ActivityDialog open={modal === 'history'} onOpenChange={open => !open && setModal(null)} history={history} onExport={() => void downloadReceipt()} />
   </div>
 }
 

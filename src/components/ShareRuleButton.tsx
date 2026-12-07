@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { createShareUrl, type PatternSetup } from '@/lib/share'
+import { platform } from '@/lib/platform'
 
 export function ShareRuleButton({ setup, open, onOpenChange, onCopied }: {
   setup: PatternSetup
@@ -14,9 +15,9 @@ export function ShareRuleButton({ setup, open, onOpenChange, onCopied }: {
   const [shareUrl, setShareUrl] = useState('')
 
   async function share() {
-    const url = createShareUrl(window.location.href, setup)
+    const url = createShareUrl(platform.shareBaseUrl(), setup)
     try {
-      await navigator.clipboard.writeText(url)
+      await platform.copyText(url)
       onCopied()
     } catch {
       setShareUrl(url)

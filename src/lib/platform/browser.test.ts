@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import exifr from 'exifr'
-import { applyRenamePlan, scanDirectory } from './filesystem'
-import type { RenameRow } from './rename'
+import { applyRenamePlan, browserPlatform, scanDirectory } from './browser'
+import type { RenameRow } from '../rename'
 
 vi.mock('exifr', () => ({ default: { parse: vi.fn() } }))
 
@@ -297,5 +297,16 @@ describe('safe rename execution', () => {
     expect(success.results[0].success).toBe(true)
     expect(root.items.has('old.txt')).toBe(false)
     expect((await root.getFileHandle('new.txt')).content).toBe('hello, local files')
+  })
+})
+
+describe('browser platform', () => {
+  it('treats a cancelled folder picker as no selection and reports other failures', async () => {
+    const picker = vi.fn().mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError')).mockRejectedValueOnce(new DOMException('Blocked', 'SecurityError'))
+    vi.stubGlobal('window', { showDirectoryPicker: picker })
+    try {
+      await expect(browserPlatform.pickDirectory()).resolves.toBeNull()
+      await expect(browserPlatform.pickDirectory()).rejects.toThrow('Blocked')
+    } finally { vi.unstubAllGlobals() }
   })
 })
