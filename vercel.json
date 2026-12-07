@@ -4,6 +4,9 @@
   "buildCommand": "npm run build",
   "installCommand": "npm ci",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/download", "destination": "https://github.com/FrediBach/renameotron/releases/latest", "permanent": false }
+  ],
   "headers": [
     {
       "source": "/(.*)",

@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { ArrowDown, ArrowRight, ArrowUpRight, Check, CheckCheck, CircleHelp, Folder, FolderOpen, GitBranch, History, Image, Layers3, LoaderCircle, Plus, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, CheckCheck, CircleHelp, Download, Folder, FolderOpen, GitBranch, History, Image, Layers3, LoaderCircle, Plus, RotateCcw, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
@@ -18,7 +18,8 @@ import { buildRenamePlan, formatBytes, TOKEN_DEFINITIONS, type FileEntry } from 
 import { TEMPLATES, type RenameTemplate } from '@/lib/templates'
 import { readSharedSetup } from '@/lib/share'
 import { createDemoFiles } from '@/lib/demo'
-import { platform, type FolderRoot } from '@/lib/platform'
+import { platform, type FolderRoot, type UndoToken } from '@/lib/platform'
+import { useExternalLinks, useFolderWatch, usePlatformEvents } from '@/hooks/usePlatformEvents'
 
 import type { Receipt, SavedRun } from '@/lib/activity'
 import { ActivityDialog } from '@/components/ActivityDialog'
@@ -69,6 +70,9 @@ export default function App() {
   const [method, setMethod] = useState<'native' | 'copy'>('native')
   const [history, setHistory] = useState<SavedRun[]>([])
   const [demoUndo, setDemoUndo] = useState<FileEntry[] | null>(null)
+  const [renameUndo, setRenameUndo] = useState<{ root: FolderRoot; token: UndoToken } | null>(null)
+  const [dropTarget, setDropTarget] = useState(false)
+  const refreshing = useRef(false)
   const [showTokens, setShowTokens] = useState(false)
   const demo = directory === null
   const flags = `${globalMatch ? 'g' : ''}${ignoreCase ? 'i' : ''}`
@@ -105,10 +109,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', shortcut)
   }, [canRename, modal, columnsOpen])
 
-  function loadFiles(next: FileEntry[], preserveSelection = false) {
+  /** keepView: an automatic refresh, which keeps the search, filters, and inspected file. */
+  function loadFiles(next: FileEntry[], preserveSelection = false, keepView = false) {
     const previousIds = new Set(files.map(file => file.id))
     setFiles(next)
     setSelectedIds(current => new Set(next.filter(file => !preserveSelection || !previousIds.has(file.id) || current.has(file.id)).map(file => file.id)))
+    if (keepView) {
+      setInspectedFileId(current => current && next.some(file => file.id === current) ? current : null)
+      return
+    }
     setSearch('')
     setColumnFilters({})
     setInspectedFileId(null)
@@ -122,14 +131,53 @@ export default function App() {
     setBusy(true); setProgress('Opening folder…')
     try {
       const root = await platform.pickDirectory()
-      if (!root) return
-      setProgress('Reading files…')
-      const next = await platform.scanDirectory(root, recursive, showScanProgress)
-      setDirectory(root); loadFiles(next); setDemoUndo(null); setNotice(null)
+      if (root) await showFolder(root)
     } catch (error) {
       setNotice({ message: error instanceof Error ? error.message : 'Could not open that folder.', error: true })
     } finally { setBusy(false); setProgress('') }
   }
+
+  async function showFolder(root: FolderRoot) {
+    setProgress('Reading files…')
+    const next = await platform.scanDirectory(root, recursive, showScanProgress)
+    setDirectory(root); loadFiles(next); setDemoUndo(null); setRenameUndo(null); setNotice(null); setModal(null)
+  }
+
+  /** A folder opened from the menu or by dropping it on the window. */
+  async function openOpenedFolder(root: FolderRoot) {
+    if (busy) { setNotice({ message: 'Wait for the current task to finish, then open the folder again.', error: true }); return }
+    setBusy(true)
+    try { await showFolder(root) }
+    catch (error) { setNotice({ message: error instanceof Error ? error.message : 'Could not open that folder.', error: true }) }
+    finally { setBusy(false); setProgress('') }
+  }
+
+  /** Files changed on disk: refresh in place without interrupting. */
+  async function refreshQuietly() {
+    if (!directory || busy || refreshing.current || modal === 'confirm') return
+    refreshing.current = true
+    try { loadFiles(await platform.scanDirectory(directory, recursive), true, true) }
+    catch (error) { setNotice({ message: error instanceof Error ? error.message : 'Could not read the folder.', error: true }) }
+    finally { refreshing.current = false }
+  }
+
+  usePlatformEvents({
+    folderOpened: root => void openOpenedFolder(root),
+    openFailed: message => setNotice({ message, error: true }),
+    folderChanged: () => void refreshQuietly(),
+    dragHover: setDropTarget,
+    menu: action => {
+      if (action === 'open-folder' && !busy) void openFolder()
+      else if (action === 'refresh' && !busy) void rescan()
+      else if (action === 'reveal-folder' && directory) void platform.reveal?.(directory).catch(error => setNotice({ message: String(error), error: true }))
+      else if (action === 'undo-rename') void undoRename()
+      else if (action === 'templates') setModal('templates')
+      else if (action === 'activity') setModal('history')
+      else if (action === 'help') setModal('guide')
+    },
+  })
+  useExternalLinks()
+  useFolderWatch(directory, recursive)
 
   async function rescan(nextRecursive = recursive) {
     if (!directory) { setRecursive(nextRecursive); return }
@@ -157,7 +205,7 @@ export default function App() {
   }
 
   function resetDemo() {
-    setDirectory(null); loadFiles(createDemoFiles()); setDemoUndo(null)
+    setDirectory(null); loadFiles(createDemoFiles()); setDemoUndo(null); setRenameUndo(null)
     setPattern(DEFAULT_PATTERN); setReplacement(DEFAULT_REPLACEMENT); setIgnoreCase(true); setGlobalMatch(false); setActiveTemplate('Photo series'); setNotice(null)
   }
 
@@ -175,6 +223,7 @@ export default function App() {
       } else {
         const result = await platform.applyRenamePlan(directory, ready, method, (completed, total) => setProgress(`Renaming ${completed} of ${total}…`))
         results = result.results
+        setRenameUndo(result.undo ? { root: directory, token: result.undo } : null)
       }
       setHistory(current => [{ id: crypto.randomUUID(), at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), demo, results }, ...current])
       const succeeded = results.filter(result => result.success).length
@@ -182,6 +231,23 @@ export default function App() {
       setNotice({ message: failure ? `${succeeded} renamed. ${failure.error ?? 'The batch stopped. Check activity for details.'}` : `${succeeded} ${demo ? 'demo ' : ''}files renamed. A little more order.`, error: !!failure })
       if (!demo) loadFiles(await platform.scanDirectory(directory, recursive, showScanProgress), true)
     } catch (error) { setNotice({ message: error instanceof Error ? error.message : 'The rename could not finish.', error: true }) }
+    finally { setBusy(false); setProgress('') }
+  }
+
+  async function undoRename() {
+    if (busy) return
+    if (!renameUndo || renameUndo.root !== directory || !platform.undoRenames) { setNotice({ message: 'There is no rename to undo in this folder.', error: true }); return }
+    setNotice(null); setBusy(true); setProgress('Undoing rename…')
+    try {
+      const { results } = await platform.undoRenames(renameUndo.root, renameUndo.token, (completed, total) => setProgress(`Undoing ${completed} of ${total}…`))
+      setRenameUndo(null)
+      setHistory(current => [{ id: crypto.randomUUID(), at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), demo: false, results, undo: true }, ...current])
+      const undone = results.filter(result => result.success).length
+      const failure = results.find(result => !result.success)
+      const summary = `${undone} ${undone === 1 ? 'rename' : 'renames'} undone.`
+      setNotice({ message: failure ? `${summary} ${failure.error ?? 'Check activity for details.'}` : summary, error: !!failure })
+      loadFiles(await platform.scanDirectory(renameUndo.root, recursive, showScanProgress), true)
+    } catch (error) { setNotice({ message: error instanceof Error ? error.message : 'The rename could not be undone.', error: true }) }
     finally { setBusy(false); setProgress('') }
   }
 
@@ -203,7 +269,7 @@ export default function App() {
         <a className="brand" href="/" aria-label="renameotron home"><img src="/favicon.svg" width="32" height="32" alt="" /><span>renameotron<span className="brand-period">.</span></span></a>
         <p className="brand-tagline">The nerdy file renaming bot.</p>
       </div>
-      <nav aria-label="Main navigation"><button onClick={event => { templateOpener.current = event.currentTarget; setModal('templates') }}><Layers3 size={15} />Templates</button><button onClick={() => setModal('guide')}><CircleHelp size={15} />How it works</button><span className="header-divider" /><span className="local-label"><span className="status-dot" />100% local</span></nav>
+      <nav aria-label="Main navigation"><button onClick={event => { templateOpener.current = event.currentTarget; setModal('templates') }}><Layers3 size={15} />Templates</button><button onClick={() => setModal('guide')}><CircleHelp size={15} />How it works</button>{platform.kind === 'web' && <a className="download-link" href="/download"><Download size={15} />Mac app</a>}<span className="header-divider" /><span className="local-label"><span className="status-dot" />100% local</span></nav>
     </header>
 
     <main aria-label="Batch rename files">
@@ -266,16 +332,20 @@ export default function App() {
       </footer>
     </main>
 
-    {notice && <NoticeToast notice={notice} canUndo={!!demoUndo} onDismiss={() => setNotice(null)} onUndo={() => {
+    {notice && <NoticeToast notice={notice} canUndo={!!demoUndo || (!!renameUndo && !busy)} onDismiss={() => setNotice(null)} onUndo={() => {
+      if (renameUndo) { void undoRename(); return }
       if (!demoUndo) return
       loadFiles(demoUndo, true); setDemoUndo(null); setNotice({ message: 'Demo rename undone.' })
     }} />}
+
+    {dropTarget && <div className="drop-overlay" aria-hidden="true"><div><FolderOpen size={34} strokeWidth={1.4} /><p>Drop to open this folder</p></div></div>}
 
     <FileMetadataDialog
       file={inspectedFile}
       index={inspectedIndex || undefined}
       open={modal === 'metadata'}
       onOpenChange={open => !open && setModal(null)}
+      onReveal={directory && platform.reveal ? file => void platform.reveal?.(directory, file.path).catch(error => setNotice({ message: String(error), error: true })) : undefined}
       onInsert={token => {
         setReplacement(current => current + token)
         setActiveTemplate('Custom rule')

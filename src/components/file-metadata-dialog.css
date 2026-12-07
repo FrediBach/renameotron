@@ -34,3 +34,6 @@
   .dialog-content.file-metadata-dialog { display: block; overflow-y: auto; }
   .metadata-scroll { overflow: visible; }
 }
+
+.metadata-reveal { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; padding: 2px 6px; border: 1px solid #dcded5; border-radius: 4px; background: transparent; color: #69765a; font-family: var(--font-sans); font-size: var(--text-caption); vertical-align: 1px; }
+.metadata-reveal:hover { border-color: #b8c3a6; color: var(--ink); }

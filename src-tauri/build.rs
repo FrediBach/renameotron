@@ -8,6 +8,10 @@ fn main() {
             "apply_rename_plan",
             "save_text_file",
             "copy_text",
+            "undo_renames",
+            "watch_folder",
+            "reveal",
+            "open_external",
         ]),
     ))
     .expect("failed to run tauri-build");

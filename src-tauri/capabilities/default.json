@@ -9,6 +9,10 @@
     "allow-scan-directory",
     "allow-apply-rename-plan",
     "allow-save-text-file",
-    "allow-copy-text"
+    "allow-copy-text",
+    "allow-undo-renames",
+    "allow-watch-folder",
+    "allow-reveal",
+    "allow-open-external"
   ]
 }

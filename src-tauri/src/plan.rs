@@ -36,12 +36,16 @@ pub struct PlanRow {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RenameResult {
     pub source: String,
     pub destination: String,
     pub success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Folders this operation created, so an undo can remove them again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub created_folders: Vec<String>,
 }
 
 const COPY_REMAINS: &str =
@@ -148,6 +152,7 @@ fn destination_parent(
     parts: &[&str],
     create: bool,
     mut cache: Option<&mut ListingCache>,
+    created: &mut Vec<String>,
 ) -> Result<Option<OwnedFd>, String> {
     let (leaf, folders) = parts
         .split_last()
@@ -168,7 +173,11 @@ fn destination_parent(
             None if !create => return Ok(None),
             None => match dir_ops::make_dir(dir.as_fd(), part) {
                 // Another process may have created it meanwhile; opening it checks it is a real folder.
-                Ok(()) => {}
+                Ok(()) => created.push(if dir_path.is_empty() {
+                    (*part).to_owned()
+                } else {
+                    format!("{dir_path}/{part}")
+                }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(describe(error)),
             },
@@ -236,16 +245,22 @@ fn preflight(root: &OwnedFd, rows: &[PlanRow]) -> Result<(), (usize, String)> {
             )));
         }
         current_source(root, row).map_err(fail)?;
-        destination_parent(root, &parts, false, Some(&mut cache)).map_err(fail)?;
+        destination_parent(root, &parts, false, Some(&mut cache), &mut Vec::new()).map_err(fail)?;
     }
     Ok(())
 }
 
-fn execute(root: &OwnedFd, row: &PlanRow, method: Method) -> Result<(), String> {
+fn execute(
+    root: &OwnedFd,
+    row: &PlanRow,
+    method: Method,
+    created: &mut Vec<String>,
+) -> Result<(), String> {
     // Repeat every check immediately before each operation; no cached state.
     let source = current_source(root, row)?;
     let parts = paths::split(&row.target, true)?;
-    let parent = destination_parent(root, &parts, true, None)?.expect("folders are created");
+    let parent =
+        destination_parent(root, &parts, true, None, created)?.expect("folders are created");
     let leaf = parts.last().expect("split returns at least one segment");
     let operation_error = |error: io::Error| match error.kind() {
         io::ErrorKind::AlreadyExists => exists_message(&row.target),
@@ -280,11 +295,12 @@ pub fn apply(
     method: Method,
     progress: &dyn Fn(usize, usize),
 ) -> Vec<RenameResult> {
-    let result = |row: &PlanRow, error: Option<String>| RenameResult {
+    let result = |row: &PlanRow, error: Option<String>, created_folders| RenameResult {
         source: row.source.clone(),
         destination: row.target.clone(),
         success: error.is_none(),
         error,
+        created_folders,
     };
     let Some(first) = rows.first() else {
         return Vec::new();
@@ -298,23 +314,53 @@ pub fn apply(
                     "The folder is no longer available. {}",
                     describe(error)
                 )),
+                Vec::new(),
             )];
         }
     };
     if let Err((index, error)) = preflight(&root, rows) {
-        return vec![result(&rows[index], Some(error))];
+        return vec![result(&rows[index], Some(error), Vec::new())];
     }
     let mut results = Vec::with_capacity(rows.len());
     for row in rows {
-        let outcome = execute(&root, row, method);
+        let mut created = Vec::new();
+        let outcome = execute(&root, row, method, &mut created);
         let failed = outcome.is_err();
-        results.push(result(row, outcome.err()));
+        results.push(result(row, outcome.err(), created));
         if failed {
             break;
         }
         progress(results.len(), rows.len());
     }
     results
+}
+
+/// Removes folders an earlier batch created, deepest first, if they are empty.
+/// Folders that now contain anything are left alone.
+pub fn remove_empty_folders(root: &Path, folders: &[String]) {
+    let Ok(root) = dir_ops::open_root(root) else {
+        return;
+    };
+    let mut folders: Vec<&String> = folders.iter().collect();
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.matches('/').count()));
+    folders.dedup();
+    for folder in folders {
+        let Ok(parts) = paths::split(folder, false) else {
+            continue;
+        };
+        let (leaf, parents) = parts
+            .split_last()
+            .expect("split returns at least one segment");
+        let Ok(start) = root.try_clone() else {
+            return;
+        };
+        let parent = parents
+            .iter()
+            .try_fold(start, |dir, name| dir_ops::open_dir(dir.as_fd(), name));
+        if let Ok(parent) = parent {
+            let _ = dir_ops::remove_empty_dir(parent.as_fd(), leaf);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -432,7 +478,8 @@ mod tests {
                 source: "old.txt".into(),
                 destination: "archive/2026/new.txt".into(),
                 success: true,
-                error: None
+                error: None,
+                created_folders: vec!["archive".into(), "archive/2026".into()],
             }]
         );
         assert_eq!(fixture.read("old.txt"), None);
@@ -441,6 +488,52 @@ mod tests {
             Some("hello, local files")
         );
         assert_eq!(*progress.borrow(), [(1, 1)]);
+    }
+
+    #[test]
+    fn undoes_native_renames_and_removes_only_the_folders_it_created() {
+        let fixture = Fixture::new(&[("a.txt", "a"), ("b.txt", "b"), ("kept/existing.txt", "")]);
+        let results = fixture.apply(
+            &[("a.txt", "archive/2026/a.txt"), ("b.txt", "kept/b.txt")],
+            Method::Native,
+        );
+        assert!(results.iter().all(|result| result.success));
+        let undo: Vec<PlanRow> = fixture
+            .plan(&[("a.txt", ""), ("b.txt", "")])
+            .into_iter()
+            .zip(&results)
+            .map(|(row, result)| PlanRow {
+                source: result.destination.clone(),
+                target: row.source,
+                ..row
+            })
+            .rev()
+            .collect();
+        let folders: Vec<String> = results
+            .iter()
+            .flat_map(|result| result.created_folders.clone())
+            .collect();
+        assert_eq!(folders, ["archive", "archive/2026"]);
+        let undone = apply(fixture.dir.path(), &undo, Method::Native, &|_, _| {});
+        assert!(undone.iter().all(|result| result.success), "{undone:?}");
+        remove_empty_folders(fixture.dir.path(), &folders);
+        assert_eq!(fixture.read("a.txt").as_deref(), Some("a"));
+        assert_eq!(fixture.read("b.txt").as_deref(), Some("b"));
+        assert!(!fixture.path("archive").exists());
+        assert!(fixture.path("kept/existing.txt").exists());
+    }
+
+    #[test]
+    fn keeps_created_folders_that_are_no_longer_empty() {
+        let fixture = Fixture::new(&[("a.txt", "a")]);
+        fs::create_dir_all(fixture.path("archive/2026")).unwrap();
+        fs::write(fixture.path("archive/added-later.txt"), "").unwrap();
+        remove_empty_folders(
+            fixture.dir.path(),
+            &["archive".into(), "archive/2026".into(), "../outside".into()],
+        );
+        assert!(!fixture.path("archive/2026").exists());
+        assert!(fixture.path("archive/added-later.txt").exists());
     }
 
     #[test]

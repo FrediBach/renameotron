@@ -44,6 +44,17 @@ The desktop app applies the same safety rules as the web build, with stronger gu
 - Copy & delete uses an instant APFS clone where possible, keeps modification dates, and syncs the copy to disk before removing the original.
 - Only renameotron's own commands are exposed to the web view (`src-tauri/capabilities/default.json`).
 
+Desktop extras:
+
+- A native menu: **Open Folder…** (⌘O), **Open Recent**, **Refresh Folder** (⌘R), **Show Folder in Finder** (⇧⌘R), **Undo Last Rename**, **Templates** (⌘T), **Activity** (⇧⌘A), and the guide (⇧⌘/). Edit shortcuts such as copy and paste work in every field.
+- Drop a folder on the window to open it; dropping files opens the folder they are in.
+- The preview refreshes by itself when files change on disk, keeping your search and filters.
+- **Undo** reverses the last native rename with the same safety checks, and removes folders the batch created if they are still empty. Copy & delete batches are not undoable.
+- **Show in Finder** in the metadata dialog. Web links open in your browser.
+- The window remembers its size and position.
+
+On the website, the **Mac app** link points to `/download`, which `vercel.json` redirects to the latest GitHub release.
+
 `node scripts/compare-image-metadata.mjs <images…>` checks that the desktop build reads the same photo metadata as the web build.
 
 ## Deployment
@@ -52,7 +63,7 @@ Import this repository into Vercel and connect **renameotron.com** as the produc
 
 The initial HTML includes canonical, Open Graph, and Twitter card metadata for `https://renameotron.com/`, with a 1200 × 630 PNG social image. `public/` also contains the web app manifest, app icons, Apple touch icon, `robots.txt`, and a single-page sitemap. The manifest supports standalone display; it does not add offline support or a service worker.
 
-To regenerate the social image and icons from the existing robot favicon, run `npm run generate:brand` and commit the generated assets. The editable layout is in `scripts/generate-brand-assets.mjs`; Sharp is used only for asset generation and is not bundled into the app. If the production domain changes, update the URLs in `index.html`, `public/robots.txt`, `public/sitemap.xml`, and the image generator.
+To regenerate the social image and icons from the existing robot favicon, run `npm run generate:brand` and commit the generated assets. It also renders the macOS app icon (`src-tauri/app-icon.png`, on Apple's rounded-square grid) and runs `tauri icon` to build the bundle icons from it. The editable layout is in `scripts/generate-brand-assets.mjs`; Sharp is used only for asset generation and is not bundled into the app. If the production domain changes, update the URLs in `index.html`, `public/robots.txt`, `public/sitemap.xml`, and the image generator.
 
 ## What works
 

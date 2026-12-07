@@ -40,4 +40,17 @@ const card = svg(1200, 630, `
 `)
 await writeFile(new URL('og-image.svg', publicDir), card)
 await render(card, 'og-image.png')
-console.log('Generated OG image and app icons in public/.')
+// macOS app icon: Apple's 1024 px grid puts an 824 px rounded square inside a
+// transparent margin that leaves room for the shadow. `npm run generate:brand`
+// then runs `tauri icon` to build the .icns and other bundle icons from it.
+const macIcon = svg(1024, 1024, `
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfbf8"/><stop offset="1" stop-color="#e9e9e2"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".28"/></filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#face)" filter="url(#shadow)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#000" stroke-opacity=".08"/>
+  <g transform="translate(224 220) scale(18)" shape-rendering="crispEdges">${robot}</g>
+`)
+await sharp(Buffer.from(macIcon)).png().toFile(new URL('../src-tauri/app-icon.png', import.meta.url).pathname)
+console.log('Generated OG image and app icons in public/, and src-tauri/app-icon.png.')

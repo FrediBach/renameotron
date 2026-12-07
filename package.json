@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "generate:brand": "node scripts/generate-brand-assets.mjs",
+    "generate:brand": "node scripts/generate-brand-assets.mjs && tauri icon src-tauri/app-icon.png && rm -rf src-tauri/icons/android src-tauri/icons/ios",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "doctor": "react-doctor --no-telemetry",

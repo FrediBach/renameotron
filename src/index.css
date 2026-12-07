@@ -50,6 +50,13 @@ code { font-family: var(--mono); }
 .site-header nav { display: flex; align-items: center; gap: 29px; font-size: var(--text-body); }
 .site-header nav button { display: flex; gap: 8px; align-items: center; border: 0; background: transparent; padding: 8px 0; color: #65695f; }
 .site-header nav button:hover { color: var(--ink); }
+.site-header nav .download-link { display: flex; gap: 8px; align-items: center; padding: 8px 0; color: #65695f; text-decoration: none; }
+.site-header nav .download-link:hover { color: var(--ink); }
+.drop-overlay { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 24px; background: #f2f2eecc; pointer-events: none; }
+.drop-overlay > div { display: grid; justify-items: center; gap: 12px; width: min(460px, 100%); padding: 44px 28px; border: 2px dashed #9aab80; border-radius: 12px; background: #fbfbf8; color: #58644a; }
+.drop-overlay p { margin: 0; font-size: var(--text-body); font-weight: 500; }
+@media (prefers-reduced-motion: no-preference) { .drop-overlay { animation: drop-overlay-in .12s ease-out; } }
+@keyframes drop-overlay-in { from { opacity: 0; } }
 .header-divider { width: 1px; height: 18px; background: #d8dad1; }
 .local-label { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: var(--text-body); color: #64695e; }
 .status-dot, .ready-dot, .neutral-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #7e8e63; flex-shrink: 0; }

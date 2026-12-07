@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ArrowLeft, Plus, SlidersHorizontal } from 'lucide-react'
+import { ArrowLeft, FolderSearch, Plus, SlidersHorizontal } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog'
 import { getFileTokenDetails, type FileEntry } from '@/lib/rename'
 import { MetadataPatternBuilder } from './MetadataPatternBuilder'
@@ -19,17 +19,19 @@ interface FileMetadataDialogProps {
   onOpenChange: (open: boolean) => void
   onInsert: (token: string) => void
   onCloseAutoFocus: ComponentProps<typeof DialogContent>['onCloseAutoFocus']
+  /** Desktop only: shows the file in Finder. */
+  onReveal?: (file: FileEntry) => void
 }
 
-export function FileMetadataDialog({ file, index, open, onOpenChange, onInsert, onCloseAutoFocus }: FileMetadataDialogProps) {
+export function FileMetadataDialog({ file, index, open, onOpenChange, onInsert, onCloseAutoFocus, onReveal }: FileMetadataDialogProps) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="file-metadata-dialog" onCloseAutoFocus={onCloseAutoFocus}>
-      <FileMetadataContent key={file?.id} file={file} index={index} onInsert={onInsert} />
+      <FileMetadataContent key={file?.id} file={file} index={index} onInsert={onInsert} onReveal={onReveal} />
     </DialogContent>
   </Dialog>
 }
 
-function FileMetadataContent({ file, index, onInsert }: Pick<FileMetadataDialogProps, 'file' | 'index' | 'onInsert'>) {
+function FileMetadataContent({ file, index, onInsert, onReveal }: Pick<FileMetadataDialogProps, 'file' | 'index' | 'onInsert' | 'onReveal'>) {
   const tokens = useMemo(() => file ? getFileTokenDetails(file, index) : [], [file, index])
   const [customizedToken, setCustomizedToken] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -47,7 +49,7 @@ function FileMetadataContent({ file, index, onInsert }: Pick<FileMetadataDialogP
   return <>
     <p className="eyebrow">A CLOSER LOOK</p>
     <DialogTitle>File metadata</DialogTitle>
-    <p className="metadata-file-path">{file?.path}</p>
+    <p className="metadata-file-path">{file?.path}{file && onReveal && <button type="button" className="metadata-reveal" onClick={() => onReveal(file)}><FolderSearch size={13} />Show in Finder</button>}</p>
     <DialogDescription>{customizedToken ? 'Shape a metadata value with modifiers, then insert the finished token.' : 'Click a token to insert it, or use its modifier button to format and combine transformations.'}</DialogDescription>
     <div ref={scrollRef} className="metadata-scroll" tabIndex={0} role="region" aria-label="Metadata and name patterns">
       {customizedToken ? <><button type="button" className="metadata-back" onClick={() => { returnToken.current = customizedToken; setCustomizedToken(null) }}><ArrowLeft size={14} />All metadata</button><MetadataPatternBuilder key={customizedToken} initialToken={customizedToken} file={file} index={index} onInsert={onInsert} /></> : <table className="metadata-table">

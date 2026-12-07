@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-undo-renames"
+description = "Enables the undo_renames command without any pre-configured scope."
+commands.allow = ["undo_renames"]
+
+[[permission]]
+identifier = "deny-undo-renames"
+description = "Denies the undo_renames command without any pre-configured scope."
+commands.deny = ["undo_renames"]

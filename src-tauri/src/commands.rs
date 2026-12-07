@@ -1,55 +1,17 @@
 //! Commands the web view may call. The web view never sends absolute paths: it
-//! refers to a folder the user picked by its ID, and to files by relative path.
+//! refers to a folder the user opened by its ID, and to files by relative path.
 
 use crate::{
+    folders::{self, OpenedFolder, Roots},
+    paths,
     plan::{self, Method, PlanRow, RenameResult},
     scan::{self, ScannedFile},
+    watch::FolderWatcher,
 };
 use serde::Serialize;
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-};
-use tauri::{AppHandle, State, ipc::Channel};
+use tauri::{AppHandle, State, Url, ipc::Channel};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
-
-/// Folders the user picked in this session, by ID.
-#[derive(Default)]
-pub struct Roots {
-    next: AtomicU64,
-    paths: Mutex<HashMap<String, PathBuf>>,
-}
-
-impl Roots {
-    fn add(&self, path: PathBuf) -> String {
-        let id = format!("folder-{}", self.next.fetch_add(1, Ordering::Relaxed) + 1);
-        self.paths
-            .lock()
-            .expect("roots lock")
-            .insert(id.clone(), path);
-        id
-    }
-
-    fn get(&self, id: &str) -> Result<PathBuf, String> {
-        self.paths
-            .lock()
-            .expect("roots lock")
-            .get(id)
-            .cloned()
-            .ok_or_else(|| "Open the folder again.".to_owned())
-    }
-}
-
-#[derive(Serialize)]
-pub struct PickedFolder {
-    id: String,
-    name: String,
-}
 
 #[derive(Clone, Serialize)]
 pub struct Progress {
@@ -65,13 +27,18 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| error.to_string())
 }
 
+fn report(channel: Channel<Progress>) -> impl Fn(usize, usize) + Sync {
+    move |done, total| {
+        let _ = channel.send(Progress { done, total });
+    }
+}
+
 #[tauri::command]
-pub async fn pick_folder(
-    app: AppHandle,
-    roots: State<'_, Roots>,
-) -> Result<Option<PickedFolder>, String> {
+pub async fn pick_folder(app: AppHandle) -> Result<Option<OpenedFolder>, String> {
+    let dialog = app.clone();
     let picked = blocking(move || {
-        app.dialog()
+        dialog
+            .dialog()
             .file()
             .set_title("Open a folder to rename files in")
             .blocking_pick_folder()
@@ -81,17 +48,7 @@ pub async fn pick_folder(
         return Ok(None);
     };
     let path = picked.into_path().map_err(|error| error.to_string())?;
-    let path = path
-        .canonicalize()
-        .map_err(|error| format!("Could not open that folder: {error}"))?;
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    Ok(Some(PickedFolder {
-        id: roots.add(path),
-        name,
-    }))
+    folders::open(&app, &path).map(Some)
 }
 
 #[tauri::command]
@@ -102,12 +59,7 @@ pub async fn scan_directory(
     on_progress: Channel<Progress>,
 ) -> Result<Vec<ScannedFile>, String> {
     let root = roots.get(&root_id)?;
-    blocking(move || {
-        scan::scan(&root, recursive, &|done, total| {
-            let _ = on_progress.send(Progress { done, total });
-        })
-    })
-    .await?
+    blocking(move || scan::scan(&root, recursive, &report(on_progress))).await?
 }
 
 #[tauri::command]
@@ -119,12 +71,67 @@ pub async fn apply_rename_plan(
     on_progress: Channel<Progress>,
 ) -> Result<Vec<RenameResult>, String> {
     let root = roots.get(&root_id)?;
+    blocking(move || plan::apply(&root, &rows, method, &report(on_progress))).await
+}
+
+/// Renames files back, then removes the folders the batch created if they are empty.
+#[tauri::command]
+pub async fn undo_renames(
+    roots: State<'_, Roots>,
+    root_id: String,
+    rows: Vec<PlanRow>,
+    folders: Vec<String>,
+    on_progress: Channel<Progress>,
+) -> Result<Vec<RenameResult>, String> {
+    let root = roots.get(&root_id)?;
     blocking(move || {
-        plan::apply(&root, &rows, method, &|done, total| {
-            let _ = on_progress.send(Progress { done, total });
-        })
+        let results = plan::apply(&root, &rows, Method::Native, &report(on_progress));
+        plan::remove_empty_folders(&root, &folders);
+        results
     })
     .await
+}
+
+#[tauri::command]
+pub fn watch_folder(
+    app: AppHandle,
+    roots: State<'_, Roots>,
+    watcher: State<'_, FolderWatcher>,
+    root_id: Option<String>,
+    recursive: bool,
+) -> Result<(), String> {
+    let root = root_id.map(|id| roots.get(&id)).transpose()?;
+    watcher.watch(&app, root.as_deref(), recursive)
+}
+
+/// Shows the folder, or a file in it, in Finder.
+#[tauri::command]
+pub fn reveal(
+    roots: State<'_, Roots>,
+    root_id: String,
+    path: Option<String>,
+) -> Result<(), String> {
+    let mut target = roots.get(&root_id)?;
+    if let Some(path) = path {
+        target.extend(paths::split(&path, false)?);
+    }
+    if !target.exists() {
+        return Err(format!(
+            "{} no longer exists.",
+            folders::display_name(&target)
+        ));
+    }
+    tauri_plugin_opener::reveal_item_in_dir(&target).map_err(|error| error.to_string())
+}
+
+/// Opens a web link in the default browser instead of inside the app window.
+#[tauri::command]
+pub fn open_external(url: String) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|_| "That link is not valid.".to_owned())?;
+    if !matches!(parsed.scheme(), "https" | "mailto") {
+        return Err("Only https and mailto links can be opened.".into());
+    }
+    tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -176,7 +183,12 @@ mod tests {
     fn app() -> (tauri::App<MockRuntime>, WebviewWindow<MockRuntime>) {
         let app = mock_builder()
             .manage(Roots::default())
-            .invoke_handler(tauri::generate_handler![scan_directory, apply_rename_plan])
+            .invoke_handler(tauri::generate_handler![
+                scan_directory,
+                apply_rename_plan,
+                undo_renames,
+                open_external
+            ])
             .build(crate::context())
             .unwrap();
         let window = WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -226,9 +238,46 @@ mod tests {
         let results = invoke(&window, "apply_rename_plan", json!({ "rootId": root_id, "rows": rows, "method": "native", "onProgress": "__CHANNEL__:2" })).unwrap();
         assert_eq!(
             results,
-            json!([{ "source": "IMG_1.jpg", "destination": "photos/one.jpg", "success": true }])
+            json!([{ "source": "IMG_1.jpg", "destination": "photos/one.jpg", "success": true, "createdFolders": ["photos"] }])
         );
         assert!(dir.path().join("photos/one.jpg").exists());
+    }
+
+    #[test]
+    fn undoes_a_rename_through_the_ipc_layer() {
+        let (app, window) = app();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        let root_id = app.state::<Roots>().add(dir.path().canonicalize().unwrap());
+        let files = invoke(
+            &window,
+            "scan_directory",
+            json!({ "rootId": root_id, "recursive": false, "onProgress": "__CHANNEL__:1" }),
+        )
+        .unwrap();
+        let file = &files[0];
+        let row = |source: &str, target: &str| json!({ "source": source, "target": target, "identity": file["identity"], "size": 1, "lastModified": file["lastModified"] });
+        let results = invoke(&window, "apply_rename_plan", json!({ "rootId": root_id, "rows": [row("a.txt", "new/b.txt")], "method": "native", "onProgress": "__CHANNEL__:2" })).unwrap();
+        assert_eq!(results[0]["createdFolders"], json!(["new"]));
+        let undone = invoke(&window, "undo_renames", json!({ "rootId": root_id, "rows": [row("new/b.txt", "a.txt")], "folders": ["new"], "onProgress": "__CHANNEL__:3" })).unwrap();
+        assert_eq!(undone[0]["success"], json!(true));
+        assert!(dir.path().join("a.txt").exists() && !dir.path().join("new").exists());
+    }
+
+    #[test]
+    fn opens_only_https_and_mailto_links() {
+        let (_app, window) = app();
+        for url in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "http://example.com",
+            "not a url",
+        ] {
+            assert!(
+                invoke(&window, "open_external", json!({ "url": url })).is_err(),
+                "{url}"
+            );
+        }
     }
 
     #[test]

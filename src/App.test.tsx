@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { MetadataPatternBuilder } from './components/MetadataPatternBuilder'
 import { createDemoFiles } from './lib/demo'
-import { platform, type FolderRoot } from './lib/platform'
+import { platform, type FolderRoot, type Platform, type PlatformEvents } from './lib/platform'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
@@ -716,5 +716,82 @@ describe('renameotron workspace', () => {
     await replaceInput(user, screen.getByRole('textbox', { name: 'Date format (UTC)' }), 'YYYY-MM')
     await user.click(screen.getByRole('button', { name: 'Insert pattern' }))
     expect(insert).toHaveBeenCalledWith('{modified:YYYY-MM}')
+  })
+})
+
+/** Adds desktop-only platform capabilities for one test. */
+function installDesktop(capabilities: Partial<Platform>) {
+  Object.assign(platform, capabilities)
+  onTestFinished(() => { for (const key of Object.keys(capabilities)) delete (platform as unknown as Record<string, unknown>)[key] })
+}
+
+describe('desktop integration', () => {
+  it('undoes a native rename from the notification and records it in the activity', async () => {
+    const user = userEvent.setup()
+    const root = { name: 'Shoot' } satisfies FolderRoot
+    const token = { count: 1 }
+    vi.spyOn(platform, 'pickDirectory').mockResolvedValue(root)
+    vi.spyOn(platform, 'scanDirectory').mockResolvedValue(createDemoFiles())
+    vi.spyOn(platform, 'applyRenamePlan').mockResolvedValue({ results: [{ source: 'IMG_1042.jpg', destination: 'studio-001.jpg', success: true }], undo: token })
+    const undoRenames = vi.fn().mockResolvedValue({ results: [{ source: 'studio-001.jpg', destination: 'IMG_1042.jpg', success: true }] })
+    installDesktop({ undoRenames })
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Open folder' }))
+    expect(await screen.findByRole('heading', { name: 'Shoot' })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Rename 8 files' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'A new name for 8 files.' })).getByRole('button', { name: 'Rename 8 files' }))
+    await user.click(await screen.findByRole('button', { name: 'Undo' }))
+
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('1 rename undone.'))
+    expect(undoRenames).toHaveBeenCalledWith(root, token, expect.any(Function))
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Rename activity' }))
+    expect(within(screen.getByRole('dialog', { name: 'Your activity.' })).getByText(/renames undone/)).toBeTruthy()
+  })
+
+  it('opens dropped folders, refreshes in place when files change, and follows menu commands', async () => {
+    const user = userEvent.setup()
+    let events: PlatformEvents | undefined
+    const watch = vi.fn().mockResolvedValue(undefined)
+    installDesktop({ listen: handlers => { events = handlers; return () => { events = undefined } }, setWatchedFolder: watch })
+    const scan = vi.spyOn(platform, 'scanDirectory').mockResolvedValue(createDemoFiles())
+    render(<App />)
+    expect(watch).toHaveBeenLastCalledWith(null, false)
+
+    act(() => events!.dragHover(true))
+    expect(screen.getByText('Drop to open this folder')).toBeTruthy()
+    act(() => events!.dragHover(false))
+    expect(screen.queryByText('Drop to open this folder')).toBeNull()
+
+    const dropped = { name: 'Dropped' } satisfies FolderRoot
+    await act(async () => events!.folderOpened(dropped))
+    expect(await screen.findByRole('heading', { name: 'Dropped' })).toBeTruthy()
+    await waitFor(() => expect(watch).toHaveBeenLastCalledWith(dropped, false))
+
+    await user.type(screen.getByRole('textbox', { name: 'Search files' }), 'IMG_1042')
+    await act(async () => events!.folderChanged())
+    await waitFor(() => expect(scan).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Search files' }).value).toBe('IMG_1042')
+
+    act(() => events!.openFailed('Could not open Missing: No such file or directory'))
+    expect(screen.getByRole('alert').textContent).toContain('Could not open Missing')
+    act(() => events!.menu('help'))
+    expect(screen.getByRole('dialog', { name: 'A little logic. A lot of order.' })).toBeTruthy()
+  })
+
+  it('opens web links in the default browser and keeps the app on its own page', () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined)
+    installDesktop({ openExternal })
+    render(<App />)
+    fireEvent.click(screen.getByRole('link', { name: '© 2026 by Fredi Bach' }))
+    expect(openExternal).toHaveBeenCalledWith('https://fredibach.com/')
+    expect(fireEvent.click(screen.getByRole('link', { name: 'renameotron home' }))).toBe(false)
+    expect(openExternal).toHaveBeenCalledTimes(1)
+  })
+
+  it('links the website to the Mac app download', () => {
+    render(<App />)
+    expect(screen.getByRole('link', { name: 'Mac app' }).getAttribute('href')).toBe('/download')
   })
 })

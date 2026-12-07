@@ -135,6 +135,11 @@ pub fn remove_file(dir: BorrowedFd, name: &str) -> io::Result<()> {
     Ok(unlinkat(dir, name, AtFlags::empty())?)
 }
 
+/// Removes a folder only if it is empty.
+pub fn remove_empty_dir(dir: BorrowedFd, name: &str) -> io::Result<()> {
+    Ok(unlinkat(dir, name, AtFlags::REMOVEDIR)?)
+}
+
 /// Copies a file to a new destination, failing with `ErrorKind::AlreadyExists`
 /// when it exists. Keeps the modification date and permissions. On APFS the
 /// copy is an instant clone that shares storage with the source.
